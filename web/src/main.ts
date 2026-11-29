@@ -414,7 +414,9 @@ function knobControl(group: Group, knob: Knob, resetValue: unknown, onChange: ()
   const range = el('input', { type: 'range', min: String(knob.min), max: String(knob.max), step: String(knob.step), value: String(shown) });
   const number = el('input', { type: 'number', min: String(knob.min), step: String(knob.step), value: String(shown) });
   range.setAttribute('aria-label', knob.label);
+  range.setAttribute('aria-keyshortcuts', 'Shift+ArrowUp Shift+ArrowDown Shift+ArrowLeft Shift+ArrowRight');
   number.setAttribute('aria-label', `${knob.label} value`);
+  number.setAttribute('aria-keyshortcuts', 'Shift+ArrowUp Shift+ArrowDown');
   const box = knob.onValue === undefined ? undefined : el('input', {
     type: 'checkbox', checked: current !== undefined && current !== null, title: 'on / off',
   });
@@ -434,6 +436,23 @@ function knobControl(group: Group, knob: Knob, resetValue: unknown, onChange: ()
     const value = isFamiliar ? familiarWordCount(v) : v;
     setValue(value, value === v ? input : undefined);
   };
+  const stepWithShift = (event: KeyboardEvent) => {
+    if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    const input = event.currentTarget as HTMLInputElement;
+    const increase = event.key === 'ArrowUp' || (input === range && event.key === 'ArrowRight');
+    const decrease = event.key === 'ArrowDown' || (input === range && event.key === 'ArrowLeft');
+    if (!increase && !decrease) return;
+
+    event.preventDefault();
+    const previous = input.value;
+    if (increase) input.stepUp(10);
+    else input.stepDown(10);
+    if (input.value === previous) return;
+    read(input);
+    commit();
+  };
+  range.addEventListener('keydown', stepWithShift);
+  number.addEventListener('keydown', stepWithShift);
   const updateRange = () => {
     read(range);
     commit();
@@ -537,7 +556,32 @@ function renderKnobs(group: Group, knobs: Knob[], container: HTMLElement, baseli
 
 // -------------------------------------------------------------- results ----
 
+const senseNumber = new Intl.NumberFormat(undefined, {
+  signDisplay: 'exceptZero',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 3,
+});
+
+function countSyllables(words: readonly { phonemes: string[] }[]): number {
+  let count = 0;
+  for (const word of words) {
+    for (const phoneme of word.phonemes) {
+      // ARPAbet vowels end in a stress digit, including unstressed vowels.
+      if (/[012]$/.test(phoneme)) count++;
+    }
+  }
+  return count;
+}
+
 function renderAlignment(grid: HTMLElement, result: LineResult, heard: LineHearing['words']): void {
+  const original = countSyllables(result.words);
+  const misheard = countSyllables(heard);
+  const description = `Syllables in the original line ${original}, in the misheard line ${misheard}.`;
+  const counts = $('alignment-syllables');
+  counts.textContent = `Syllables ${original} → ${misheard}`;
+  counts.title = description;
+  $('alignment-syllables-description').textContent = description;
+
   const n = result.input.length;
   grid.style.gridTemplateColumns = `auto repeat(${n}, max-content)`;
   const cells: HTMLElement[] = [];
@@ -546,6 +590,7 @@ function renderAlignment(grid: HTMLElement, result: LineResult, heard: LineHeari
     node.style.gridRow = String(row);
     node.style.gridColumn = '1';
     cells.push(node);
+    return node;
   };
   const place = (node: HTMLElement, row: number, from: number, to: number) => {
     node.style.gridRow = String(row);
@@ -579,9 +624,24 @@ function renderAlignment(grid: HTMLElement, result: LineResult, heard: LineHeari
     const sounds = el('div', { className: 'ph', textContent: word.phonemes.join(' ') });
     place(sounds, 4, word.start, word.end);
   }
+
+  label('Sense cost', 5).title = 'Change in cost based on the previous word. Negative scores make a word cheaper.';
+  heard.forEach((word, index) => {
+    const { sense } = word;
+    const applied = sense ? senseNumber.format(sense.applied) : '—';
+    const title = sense
+      ? [
+          `${heard[index - 1].text} → ${word.text}`,
+          `Word-pair score ${senseNumber.format(sense.misfit)} nats`,
+          `With the Sense weight ${senseNumber.format(sense.weighted)}`,
+          `Applied after the cost floor ${applied}`,
+        ].join('\n')
+      : 'A score needs a previous word in the phrase, word-pair data, and a Sense setting above zero.';
+    place(el('div', { className: 'sense-score', textContent: applied, title }), 5, word.start, word.end);
+  });
   for (const boundary of result.boundaries) {
     const marker = el('div', { className: 'boundary' });
-    marker.style.gridRow = '1 / 5';
+    marker.style.gridRow = '1 / 6';
     marker.style.gridColumn = String(boundary + 2);
     cells.push(marker);
   }

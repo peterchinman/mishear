@@ -10,12 +10,14 @@ use crate::bigrams::BigramTable;
 use crate::cost::{CostConfig, CostModel};
 use crate::deform::VowelChart;
 use crate::engine::{Engine, MishearConfig, Variety};
-use crate::lexicon::{BIGRAM_PRIOR, Frequency, SpellingVariants, parse_frequencies};
+use crate::lexicon::{
+    BIGRAM_PRIOR, Frequency, Lexicon, SpellingVariants, WordId, parse_frequencies,
+};
 use crate::phone::Ph;
-use crate::search::{PronunciationExclusion, SearchConfig, StartingSound};
+use crate::search::{PronunciationExclusion, SearchConfig, StartingSound, word_cost};
 use crate::spec::{self, StepSpec};
 use crate::{accents, knobs};
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 /// What the lexicon is built from; changing any of these rebuilds it.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Tsify)]
@@ -175,6 +177,16 @@ pub struct WordDto {
 }
 
 #[derive(Serialize, Debug, Tsify)]
+pub struct SenseScoreDto {
+    /// Unweighted word-pair misfit, in nats.
+    pub misfit: f32,
+    /// The misfit times the Sense weight, before flooring the word cost.
+    pub weighted: f32,
+    /// Actual change to the word's cost after flooring.
+    pub applied: f32,
+}
+
+#[derive(Serialize, Debug, Tsify)]
 pub struct HeardWordDto {
     pub text: String,
     /// The input phonemes it covers: `[start, end)`.
@@ -184,6 +196,9 @@ pub struct HeardWordDto {
     pub pronunciation: u32,
     /// The phonemes of the pronunciation selected by the search.
     pub phonemes: Vec<String>,
+    /// The cost change from the previous word, when pair scoring applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sense: Option<SenseScoreDto>,
 }
 
 #[derive(Serialize, Debug, Tsify)]
@@ -311,6 +326,42 @@ fn steps(d: &DeformationDto) -> Vec<StepSpec> {
 
 fn spelled(phonemes: &[Ph]) -> Vec<String> {
     phonemes.iter().map(ToString::to_string).collect()
+}
+
+fn heard_words(
+    lexicon: &Lexicon,
+    config: &SearchConfig,
+    words: impl IntoIterator<Item = WordId>,
+    spans: &[Range<usize>],
+    pronunciations: &[u32],
+) -> Vec<HeardWordDto> {
+    let bigrams = config.bigrams(lexicon);
+    let mut previous = None;
+    words
+        .into_iter()
+        .zip(spans)
+        .zip(pronunciations)
+        .map(|((word, span), &pronunciation)| {
+            let sense = previous.filter(|_| bigrams).map(|prev| {
+                let misfit = lexicon.misfit(Some(prev), word);
+                SenseScoreDto {
+                    misfit,
+                    weighted: config.fit * misfit,
+                    applied: word_cost(lexicon, config, Some(prev), word)
+                        - word_cost(lexicon, config, None, word),
+                }
+            });
+            previous = Some(word);
+            HeardWordDto {
+                text: lexicon.word(word).to_string(),
+                start: span.start,
+                end: span.end,
+                pronunciation,
+                phonemes: spelled(&lexicon.pronunciation(pronunciation)),
+                sense,
+            }
+        })
+        .collect()
 }
 
 /// The engine and what it was built from.
@@ -472,19 +523,13 @@ impl MishearApp {
                             related: 0,
                             kept: 0,
                             reused: *reused,
-                            words: m
-                                .words
-                                .iter()
-                                .zip(&m.spans)
-                                .zip(&m.pronunciations)
-                                .map(|((&w, span), &pronunciation)| HeardWordDto {
-                                    text: lexicon.word(w).to_string(),
-                                    start: span.start,
-                                    end: span.end,
-                                    pronunciation,
-                                    phonemes: spelled(&lexicon.pronunciation(pronunciation)),
-                                })
-                                .collect(),
+                            words: heard_words(
+                                lexicon,
+                                &config.search,
+                                m.words.iter().copied(),
+                                &m.spans,
+                                &m.pronunciations,
+                            ),
                         })
                         .collect(),
                     stats: StatsDto {
@@ -533,19 +578,15 @@ impl MishearApp {
                             related: h.related,
                             kept: h.kept,
                             reused: h.reused,
-                            words: h
-                                .words
-                                .iter()
-                                .zip(&h.spans)
-                                .zip(&h.pronunciations)
-                                .map(|((w, span), &pronunciation)| HeardWordDto {
-                                    text: w.clone(),
-                                    start: span.start,
-                                    end: span.end,
-                                    pronunciation,
-                                    phonemes: spelled(&lexicon.pronunciation(pronunciation)),
-                                })
-                                .collect(),
+                            words: heard_words(
+                                lexicon,
+                                &config.search,
+                                h.words.iter().map(|word| {
+                                    lexicon.id(word).expect("heard word is in the lexicon")
+                                }),
+                                &h.spans,
+                                &h.pronunciations,
+                            ),
                         })
                         .collect(),
                     stats: StatsDto {

@@ -39,7 +39,7 @@
       </button>
     </header>
     <main>
-      <section id="workspace" aria-label="Mishear a line">
+      <section id="workspace" class="scroll-area" aria-label="Mishear a line">
         <div class="input-bar">
           <div class="line-input">
             <textarea id="text" rows="1" aria-label="Line to mishear" placeholder="Loading..." spellcheck="false" disabled></textarea>
@@ -94,6 +94,10 @@
             <div class="alignment-scroll scroll-area" tabindex="0" role="region" aria-label="Sound alignment">
               <div id="alignment" class="alignment"></div>
             </div>
+            <p class="alignment-syllables">
+              <span id="alignment-syllables" aria-hidden="true"></span>
+              <span id="alignment-syllables-description" class="sr-only"></span>
+            </p>
           </details>
         </section>
       </section>
@@ -123,14 +127,14 @@
             <button id="profile-rename" type="button">Rename…</button>
             <button id="profile-delete" type="button">Delete</button>
           </div>
-          <details class="section-toggle" open>
-            <summary>Search</summary>
+          <section class="settings-section" aria-labelledby="search-title">
+            <h3 id="search-title">Search</h3>
             <div class="panel-body" id="search-knobs"></div>
-          </details>
-          <details class="section-toggle">
-            <summary>Phonetic costs</summary>
+          </section>
+          <section class="settings-section" aria-labelledby="cost-title">
+            <h3 id="cost-title">Phonetic costs</h3>
             <div class="panel-body" id="cost-knobs"></div>
-          </details>
+          </section>
         </div>
       </aside>
     </main>
@@ -165,7 +169,7 @@
       </div>
       <p>
         <a href="https://github.com/peterchinman/mishear">Mishearing Engine</a> was made by <a href="https://peterchinman.com">Peter Chinman</a>.
-        It was built using his library <a href="https://github.com/peterchinman/mime-reader">mime-reader</a>.
+        It was built using his phonetic analysis library <a href="https://github.com/peterchinman/mime-reader">mime-reader</a>.
         It runs entirely in your browser.
       </p>
       <details class="data-sources">
